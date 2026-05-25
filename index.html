@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bài 9: Đồ thị vận tốc - thời gian (v - t)</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <script>
+        window.MathJax = {
+            tex: {
+                inlineMath: [['$', '$'], ['\\(', '\\)']],
+                displayMath: [['$$', '$$']],
+                processEscapes: true
+            },
+            svg: { fontCache: 'global' }
+        };
+    </script>
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .drag-item { cursor: grab; }
+        .drag-item:active { cursor: grabbing; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        
+        .fade-enter-active, .fade-leave-active { transition: opacity 0.3s ease, transform 0.3s ease; }
+        .fade-enter-from, .fade-leave-to { opacity: 0; transform: translate(-50%, -10px); }
+    </style>
+</head>
+<body class="bg-gray-100 text-gray-800">
+    <div id="app" class="max-w-6xl mx-auto p-4 flex flex-col h-screen overflow-hidden relative">
+        
+        <transition name="fade">
+            <div v-if="toast.show" 
+                 class="absolute top-20 left-1/2 transform -translate-x-1/2 z-50 px-6 py-3 rounded-lg shadow-xl text-white font-bold text-center text-sm"
+                 :class="toast.isError ? 'bg-red-600' : 'bg-green-600'">
+                <span v-html="toast.message"></span>
+            </div>
+        </transition>
+
+        <header class="bg-blue-900 text-white p-4 rounded-t-lg shadow-md flex justify-between items-center flex-shrink-0">
+            <div>
+                <h1 class="text-xl font-bold uppercase tracking-tight">VẬT LÍ 10 - BÀI 9 (YÊU CẦU 20)</h1>
+                <p class="text-xs opacity-90">Kỹ năng dựng đồ thị vận tốc - thời gian từ dữ liệu thực nghiệm</p>
+            </div>
+            <div class="hidden md:block font-semibold italic text-blue-300 text-xs">
+                Trực quan hóa biến thiên vận tốc
+            </div>
+        </header>
+
+        <nav class="bg-white shadow-md flex overflow-x-auto no-scrollbar rounded-b-lg mb-4 flex-shrink-0">
+            <button v-for="(tab, index) in tabs" :key="index" 
+                @click="changeTab(index + 1)"
+                class="flex-1 py-3 px-4 font-semibold text-center border-b-4 transition-colors whitespace-nowrap text-xs"
+                :class="activeTab === index + 1 ? 'border-blue-700 text-blue-700 bg-blue-50' : 'border-transparent text-gray-600 hover:bg-gray-100'">
+                {{ tab }}
+            </button>
+        </nav>
+
+        <main class="flex-1 overflow-y-auto bg-white rounded-lg shadow-md p-6 no-scrollbar relative">
+            
+            <div v-show="activeTab === 1" class="h-full flex flex-col">
+                <h2 class="text-lg font-bold text-blue-800 mb-2 border-b pb-2">🕹️ Hoạt động: Khớp nối cặp tọa độ nút dữ liệu (t, v)</h2>
+                <p class="italic text-gray-600 text-xs mb-4">Một vật chuyển động thẳng biến đổi đều có vận tốc ban đầu v0 = 5 m/s và gia tốc a = 2 m/s². Hãy kéo các cặp tọa độ (t, v) tương ứng ở kho và thả vào đúng mốc thời gian trong bảng thực nghiệm.</p>
+                
+                <div class="p-4 bg-gray-50 rounded-lg min-h-[80px] flex flex-wrap justify-center gap-4 border-2 border-dashed border-gray-300 mb-6 flex-shrink-0"
+                     @dragover.prevent @drop="drop('source')">
+                    <div v-for="item in sourcePoints" :key="item.id"
+                         draggable="true" @dragstart="dragStart(item, 'source')"
+                         class="drag-item bg-white border-2 border-blue-500 text-blue-900 font-bold px-4 py-2 rounded shadow-sm text-xs hover:bg-blue-50 transition">
+                        ({{ item.t }}s , {{ item.v }}m/s)
+                    </div>
+                    <div v-if="sourcePoints.length === 0" class="text-green-600 font-bold italic text-xs self-center">
+                        🎉 Tuyệt vời! Bạn đã xác định chính xác tất cả các cặp điểm nút thực nghiệm!
+                    </div>
+                </div>
+
+                <div class="flex-1 overflow-x-auto">
+                    <table class="w-full border-collapse border border-gray-300 text-xs text-center">
+                        <thead>
+                            <tr class="bg-blue-50 text-blue-900 font-bold">
+                                <th class="border p-3 w-1/3">Mốc điều kiện thực nghiệm</th>
+                                <th class="border p-3 w-1/3">Thời điểm t (s)</th>
+                                <th class="border p-3 w-1/3">Cặp điểm nút tọa độ tương ứng (t , v)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="(row, idx) in tableSlots" :key="row.id">
+                                <td class="border p-3 font-medium text-gray-600 text-left pl-6">{{ row.desc }}</td>
+                                <td class="border p-3 font-mono font-bold text-gray-700">{{ row.t }}s</td>
+                                <td class="border p-3" @dragover.prevent @drop="drop(idx)">
+                                    <div v-if="row.userPoint" class="bg-green-100 border-2 border-green-500 text-green-800 font-bold py-1 px-3 rounded-lg inline-block">
+                                        🎯 ({{ row.userPoint.t }}s , {{ row.userPoint.v }}m/s)
+                                    </div>
+                                    <div v-else class="border-2 border-dashed border-gray-300 text-gray-400 py-2 rounded-lg text-[11px] bg-gray-50">Thả cặp tọa độ khớp vào đây</div>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div v-show="activeTab === 2">
+                <h2 class="text-lg font-bold text-blue-800 mb-4 border-b pb-2">📚 Cấu trúc hình học và kỹ năng dựng đồ thị v - t</h2>
+                
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                    <div class="space-y-4 text-xs leading-relaxed">
+                        <div class="bg-gray-50 border p-4 rounded-lg shadow-sm">
+                            <h3 class="font-bold text-slate-800 text-sm mb-2">1. Quy trình dựng đồ thị vận tốc kế phẳng</h3>
+                            <p class="mb-1.5"><strong>Bước 1:</strong> Thiết lập hệ trục vuông góc phẳng $v - t$. Trục hoành nằm ngang biểu diễn thời gian $t$, trục tung thẳng đứng biểu diễn vận tốc $v$.</p>
+                            <p class="mb-1.5"><strong>Bước 2:</strong> Ly trích các cặp giá trị $(t, v)$ từ bảng số liệu thực nghiệm để chấm các điểm nút tọa độ tương ứng lên mặt phẳng.</p>
+                            <p><strong>Bước 3:</strong> Dùng thước nối các điểm nút dữ liệu. Trong chuyển động thẳng biến đổi đều, đường biểu diễn luôn là một **đường thẳng xiên góc** có độ dốc cố định.</p>
+                        </div>
+                        
+                        <div class="bg-blue-50 border-l-4 border-blue-700 p-4 rounded-lg text-blue-900">
+                            <h3 class="font-bold text-sm mb-1.5">2. Bản chất toán lý của điểm gốc v₀</h3>
+                            <p class="mb-1">Điểm giao nhau giữa đường biểu diễn đồ thị với trục tung (tại $t = 0$) chính là giá trị của **vận tốc ban đầu $v_0$**.</p>
+                            <p>Phương trình toán học của đường thẳng đồ thị tuân theo quy luật hàm bậc nhất: $v = v_0 + at$. Độ dốc (hệ số góc) không đổi của đường thẳng này đại diện cho gia tốc hằng định của vật.</p>
+                        </div>
+                    </div>
+
+                    <div class="bg-white rounded-lg border p-4 flex flex-col items-center justify-center min-h-[250px] shadow-sm">
+                        <p class="text-xs font-bold text-gray-500 mb-2">HÌNH DÁNG ĐỒ THỊ v - t TRONG CHUYỂN ĐỘNG BIẾN ĐỔI ĐỀU</p>
+                        <svg viewBox="0 0 300 180" class="w-full h-auto">
+                            <line x1="40" y1="20" x2="40" y2="150" stroke="#475569" stroke-width="2"/>
+                            <line x1="40" y1="150" x2="280" y2="150" stroke="#475569" stroke-width="2"/>
+                            <text x="25" y="25" font-size="9" font-weight="bold" fill="#475569">v (m/s)</text>
+                            <text x="270" y="162" font-size="9" font-weight="bold" fill="#475569">t (s)</text>
+                            <text x="30" y="158" font-size="9" fill="#475569">O</text>
+
+                            <circle cx="40" cy="110" r="4" fill="#ef4444"/>
+                            <text x="22" y="113" font-size="9" font-weight="bold" fill="#ef4444">v₀</text>
+
+                            <line x1="40" y1="110" x2="240" y2="40" stroke="#1d4ed8" stroke-width="3" stroke-linecap="round"/>
+                            <text x="110" y="65" fill="#1d4ed8" font-weight="bold" font-size="9" transform="rotate(-19, 110, 65)">Đường thẳng xiên góc (a > 0)</text>
+
+                            <line x1="160" y1="68" x2="160" y2="150" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3"/>
+                            <line x1="40" y1="68" x2="160" y2="68" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3"/>
+                            <circle cx="160" cy="68" r="3.5" fill="#ef4444"/>
+                            <text x="165" y="63" font-size="8" font-weight="bold" fill="#ef4444">Nút (t₁, v₁)</text>
+                        </svg>
+                    </div>
+                </div>
+            </div>
+
+            <div v-show="activeTab === 3" class="h-full flex flex-col">
+                <h2 class="text-xl font-bold text-blue-700 mb-2 border-b pb-2">🔬 Xưởng thiết kế đồ thị v - t và Đồng bộ hành trình chuyển động</h2>
+                
+                <div class="bg-gray-50 p-4 rounded-lg mb-4 flex flex-col md:flex-row gap-6 border flex-shrink-0 items-center justify-between">
+                    <div class="flex-1 w-full space-y-3">
+                        <p class="text-xs font-bold text-gray-700 uppercase tracking-wider">Thiết lập vận tốc tức thời tại các mốc thời gian:</p>
+                        <div class="grid grid-cols-2 gap-4">
+                            <div>
+                                <label class="text-[11px] font-semibold text-gray-600 flex justify-between">Vận tốc ban đầu v₀ (0s): <span class="text-blue-600 font-bold">{{ vNodes[0] }} m/s</span></label>
+                                <input type="range" v-model.number="vNodes[0]" min="0" max="20" class="w-full accent-blue-600 cursor-pointer" :disabled="isSimulating" @input="updateChart">
+                            </div>
+                            <div>
+                                <label class="text-[11px] font-semibold text-gray-600 flex justify-between">Vận tốc tại mốc t = 2s: <span class="text-blue-600 font-bold">{{ vNodes[1] }} m/s</span></label>
+                                <input type="range" v-model.number="vNodes[1]" min="0" max="20" class="w-full accent-blue-600 cursor-pointer" :disabled="isSimulating" @input="updateChart">
+                            </div>
+                            <div>
+                                <label class="text-[11px] font-semibold text-gray-600 flex justify-between">Vận tốc tại mốc t = 4s: <span class="text-blue-600 font-bold">{{ vNodes[2] }} m/s</span></label>
+                                <input type="range" v-model.number="vNodes[2]" min="0" max="20" class="w-full accent-blue-600 cursor-pointer" :disabled="isSimulating" @input="updateChart">
+                            </div>
+                            <div>
+                                <label class="text-[11px] font-semibold text-gray-600 flex justify-between">Vận tốc cuối tại t = 6s: <span class="text-blue-600 font-bold">{{ vNodes[3] }} m/s</span></label>
+                                <input type="range" v-model.number="vNodes[3]" min="0" max="20" class="w-full accent-blue-600 cursor-pointer" :disabled="isSimulating" @input="updateChart">
+                            </div>
+                        </div>
+                        <button @click="startSimulation" :disabled="isSimulating"
+                                class="w-full py-2 bg-blue-700 text-white font-bold rounded shadow text-xs hover:bg-blue-800 transition disabled:bg-gray-400">
+                            🎬 CHẠY MÔ PHỎNG ĐỒNG BỘ VẬT LÝ XE
+                        </button>
+                    </div>
+
+                    <div class="w-full md:w-4/12 bg-white border p-3 rounded-lg shadow-inner flex flex-col gap-1.5 text-xs">
+                        <div class="text-center font-bold text-[10px] text-gray-400 tracking-wider">ĐỒNG HỒ TELEMETRY THỜI GIAN THỰC</div>
+                        <div class="flex justify-between">
+                            <span>Thời gian ảo (t):</span>
+                            <span class="font-mono font-bold text-blue-600"><span>{{ currentSimTime.toFixed(1) }}</span> s</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span>Vận tốc tức thời (v):</span>
+                            <span class="font-mono font-bold text-green-600"><span>{{ currentV.toFixed(1) }}</span> m/s</span>
+                        </div>
+                        <div class="flex justify-between border-t pt-1">
+                            <span>Gia tốc phân đoạn (a):</span>
+                            <span class="font-mono font-bold text-purple-600"><span>{{ currentA.toFixed(2) }}</span> m/s²</span>
+                        </div>
+                        <div class="text-[10px] text-center font-bold bg-slate-900 text-amber-400 py-1 rounded mt-0.5">
+                            Trạng thái cơ học: <span class="text-white">{{ motionStatus }}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-4 min-h-[240px]">
+                    <div class="bg-slate-900 rounded-lg p-4 relative flex flex-col justify-between border shadow-inner">
+                        <span class="text-[9px] font-bold text-slate-500 tracking-wider">QUỸ ĐẠO CHUYỂN ĐỘNG THẲNG THỰC TẾ TRONG KHÔNG GIAN</span>
+                        
+                        <div class="w-full h-20 relative bg-slate-800 rounded border border-slate-700 mt-2 flex items-center">
+                            <div class="absolute bottom-0 left-0 right-0 h-4 bg-slate-700 flex justify-between px-4 text-[9px] text-slate-400 font-mono font-bold">
+                                <span>Vạch mốc O</span><span>Tiến chặng 1</span><span>Tiến chặng 2</span><span>Vạch đích kết chặng</span>
+                            </div>
+                            <div class="absolute transition-none" :style="{ left: carLeftPercent + '%' }">
+                                <div class="w-11 h-6 bg-blue-500 rounded relative shadow-md">
+                                    <div class="w-2.5 h-1.5 bg-sky-100 absolute top-0.5 right-1 rounded-xs"></div>
+                                    <div class="w-2.5 h-2.5 bg-black rounded-full absolute -bottom-1 left-1 border"></div>
+                                    <div class="w-2.5 h-2.5 bg-black rounded-full absolute -bottom-1 right-1 border"></div>
+                                </div>
+                            </div>
+                        </div>
+                        <p class="text-[10px] text-slate-400 italic mt-2 leading-tight">
+                            * Ý đồ thiết kế lý thuyết: Nếu Thầy/Cô kéo 4 thanh trượt tạo thành một đường thẳng tắp duy nhất dốc lên, xe sẽ tăng tốc mượt mà với gia tốc không đổi (Biến đổi đều chuẩn). Nếu tạo đường zic-zắc, gia tốc sẽ tự động thay đổi gián đoạn theo từng pha!
+                        </p>
+                    </div>
+
+                    <div class="bg-white rounded-lg p-3 border shadow-inner flex flex-col justify-between">
+                        <span class="text-xs font-bold text-gray-500 tracking-wider">BIỂU DIỄN ĐỒ THỊ VẬN TỐC - THỜI GIAN (v - t)</span>
+                        <div class="flex-1 relative w-full h-[170px] mt-2">
+                            <canvas id="vtLineChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div v-show="activeTab === 4">
+                <h2 class="text-xl font-bold text-blue-700 mb-4 border-b pb-2">📝 Trắc nghiệm tư duy Đọc - Hiểu đồ thị vận tốc kế phẳng</h2>
+                
+                <div class="space-y-6">
+                    <div v-for="(q, qIndex) in questions" :key="q.id" class="bg-gray-50 p-5 rounded-lg border border-gray-200">
+                        <p class="font-bold text-gray-800 mb-3 text-xs">Câu {{ qIndex + 1 }}: <span v-html="q.text"></span></p>
+                        
+                        <div class="flex flex-col gap-2">
+                            <button v-for="(opt, oIndex) in q.options" :key="oIndex"
+                                @click="selectOption(q.id, oIndex)"
+                                class="text-left px-4 py-3 border rounded-md transition-all duration-200 text-xs"
+                                :class="getOptionClass(q, oIndex)">
+                                <span class="font-bold mr-2">{{ String.fromCharCode(65 + oIndex) }}.</span>
+                                <span v-html="opt.text"></span>
+                            </button>
+                        </div>
+                        
+                        <div v-if="q.selected !== null" 
+                             class="mt-3 p-4 rounded-md text-xs border font-medium leading-relaxed"
+                             :class="q.options[q.selected].isCorrect ? 'bg-green-100 border-green-400 text-green-800' : 'bg-red-100 border-red-400 text-red-900'">
+                            💡 <strong>Lập luận vật lý:</strong> <span v-html="q.options[q.selected].feedback"></span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+        </main>
+    </div>
+
+    <script>
+        const { createApp, ref, computed, onMounted, nextTick } = Vue;
+
+        createApp({
+            setup() {
+                const tabs = ['1. Khởi động', '2. Lý thuyết', '3. Mô phỏng', '4. Trắc nghiệm'];
+                const activeTab = ref(1);
+                let chartInstance = null; // Biến plain cô lập, tránh bọc phản xạ Proxy gây lỗi Chart.js
+
+                const triggerMathJax = () => {
+                    nextTick(() => {
+                        if (window.MathJax && window.MathJax.typesetClear) {
+                            window.MathJax.typesetClear();
+                            window.MathJax.typesetPromise().catch((err) => console.log(err));
+                        }
+                    });
+                };
+
+                const changeTab = (tabIndex) => {
+                    activeTab.value = tabIndex;
+                    if (tabIndex === 3) {
+                        nextTick(() => initChart());
+                    }
+                    triggerMathJax();
+                };
+
+                // --- TAB 1: KÉO THẢ NÚT TỌA ĐỘ PHẲNG ---
+                const toast = ref({ show: false, message: '', isError: false });
+                let toastTimer = null;
+
+                const showToast = (msg, isError = false) => {
+                    toast.value = { show: true, message: msg, isError };
+                    if (toastTimer) clearTimeout(toastTimer);
+                    toastTimer = setTimeout(() => { toast.value.show = false; }, 2000);
+                };
+
+                const sourcePoints = ref([
+                    { id: 'p0', t: 0, v: 5 },
+                    { id: 'p2', t: 2, v: 9 },
+                    { id: 'p4', t: 4, v: 13 },
+                    { id: 'p6', t: 6, v: 17 }
+                ].sort(() => Math.random() - 0.5));
+
+                const tableSlots = ref([
+                    { id: 's0', t: 0, targetId: 'p0', desc: 'Trích xuất tại thời điểm ban đầu', userPoint: null },
+                    { id: 's2', t: 2, targetId: 'p2', desc: 'Trích xuất sau 2 giây chuyển động', userPoint: null },
+                    { id: 's4', t: 4, targetId: 'p4', desc: 'Trích xuất sau 4 giây chuyển động', userPoint: null },
+                    { id: 's6', t: 6, targetId: 'p6', desc: 'Trích xuất tại ranh giới kết thúc 6 giây', userPoint: null }
+                ]);
+
+                const draggedItem = ref(null);
+                const dragStart = (item, sourceId) => { draggedItem.value = { item, sourceId }; };
+                
+                const drop = (targetIdx) => {
+                    if (!draggedItem.value) return;
+                    const { item, sourceId } = draggedItem.value;
+                    if (targetIdx === 'source') return;
+
+                    const slot = tableSlots.value[targetIdx];
+                    if (slot.targetId !== item.id) {
+                        showToast('❌ Nhầm tọa độ rồi! Hãy thế t vào phương trình v = 5 + 2t để kiểm tra lại vận tốc tương ứng.', true);
+                        draggedItem.value = null; return;
+                    }
+
+                    showToast('✅ Khớp điểm nút tọa độ thành công!', false);
+                    slot.userPoint = item;
+                    sourcePoints.value = sourcePoints.value.filter(p => p.id !== item.id);
+                    draggedItem.value = null;
+                };
+
+                // --- TAB 3: MÔ PHỎNG NỘI SUY TOÁN LÝ ---
+                const vNodes = ref([5, 10, 15, 20]); // Các giá trị nút vận tốc mặc định ứng với t = [0, 2, 4, 6]
+                const tLabels = [0, 2, 4, 6];
+                
+                const isSimulating = ref(false);
+                const currentSimTime = ref(0);
+                const currentV = ref(5);
+                const currentA = ref(2.5);
+                const motionStatus = ref("Sẵn sàng chạy");
+                const carPositionX = ref(0); // Tích phân quãng đường tích lũy thô của xe ảo
+
+                const carLeftPercent = computed(() => {
+                    // Ánh xạ giới hạn quãng đường tích lũy lớn nhất sang dải phần trăm vị trí từ [5, 85]% của khung chạy
+                    return 5 + Math.min((carPositionX.value / 80) * 80, 80);
+                });
+
+                const initChart = () => {
+                    const canvas = document.getElementById('vtLineChart');
+                    if (!canvas) return;
+                    if (chartInstance) chartInstance.destroy();
+
+                    const ctx = canvas.getContext('2d');
+                    chartInstance = new Chart(ctx, {
+                        type: 'line',
+                        data: {
+                            labels: tLabels,
+                            datasets: [{
+                                label: 'Vận tốc tức thời v(t)',
+                                data: [...vNodes.value],
+                                borderColor: '#1d4ed8',
+                                backgroundColor: 'rgba(29, 78, 216, 0.05)',
+                                borderWidth: 3,
+                                pointBackgroundColor: '#ef4444',
+                                pointRadius: 6,
+                                tension: 0 // Đường nối thẳng tắp để học sinh nhận diện chuẩn mảnh gãy độ dốc
+                            }]
+                        },
+                        options: {
+                            responsive: true, maintainAspectRatio: false,
+                            scales: {
+                                x: { title: { display: true, text: 'Thời gian t (s)', font: {weight: 'bold'} }, min: 0, max: 6 },
+                                y: { title: { display: true, text: 'Vận tốc v (m/s)', font: {weight: 'bold'} }, min: 0, max: 20 }
+                            },
+                            plugins: { legend: { display: false } }
+                        }
+                    });
+                };
+
+                const updateChart = () => {
+                    if (chartInstance) {
+                        chartInstance.data.datasets[0].data = [...vNodes.value];
+                        chartInstance.update('none');
+                    }
+                };
+
+                const startSimulation = () => {
+                    if (isSimulating.value) return;
+                    isSimulating.value = true;
+                    carPositionX.value = 0; // Đặt lại gốc vị trí vật lý
+                    
+                    let startTimestamp = null;
+                    const duration = 6000; // 6000ms thực tế tương ứng với hành trình 6 giây cơ học ảo (tỷ lệ 1:1 dễ theo dõi)
+
+                    const step = (timestamp) => {
+                        if (!startTimestamp) startTimestamp = timestamp;
+                        const elapsed = timestamp - startTimestamp;
+                        
+                        const tSim = Math.min((elapsed / duration) * 6, 6);
+                        currentSimTime.value = tSim;
+
+                        // Các bước chia nhỏ khoảng thời gian delta để giải tích phân tịnh tiến vị trí chính xác từng khung hình
+                        let v = vNodes.value[0];
+                        let a = 0;
+                        let status = "Đứng yên";
+
+                        // Nội suy phân đoạn toán học
+                        if (tSim >= 0 && tSim < 2) {
+                            a = (vNodes.value[1] - vNodes.value[0]) / 2;
+                            v = vNodes.value[0] + a * tSim;
+                            carPositionX.value = vNodes.value[0] * tSim + 0.5 * a * tSim * tSim;
+                        } else if (tSim >= 2 && tSim < 4) {
+                            a = (vNodes.value[2] - vNodes.value[1]) / 2;
+                            const tLocal = tSim - 2;
+                            const x1 = vNodes.value[0] * 2 + 0.5 * ((vNodes.value[1] - vNodes.value[0])/2) * 4; // Quãng đường chặng 1
+                            v = vNodes.value[1] + a * tLocal;
+                            carPositionX.value = x1 + vNodes.value[1] * tLocal + 0.5 * a * tLocal * tLocal;
+                        } else if (tSim >= 4 && tSim <= 6) {
+                            a = (vNodes.value[3] - vNodes.value[2]) / 2;
+                            const tLocal = tSim - 4;
+                            const x1 = vNodes.value[0] * 2 + 0.5 * ((vNodes.value[1] - vNodes.value[0])/2) * 4;
+                            const x2 = vNodes.value[1] * 2 + 0.5 * ((vNodes.value[2] - vNodes.value[1])/2) * 4;
+                            v = vNodes.value[2] + a * tLocal;
+                            carPositionX.value = x1 + x2 + vNodes.value[2] * tLocal + 0.5 * a * tLocal * tLocal;
+                        }
+
+                        currentV.value = v;
+                        currentA.value = a;
+                        
+                        // Biện luận trạng thái cơ học dựa trên tích số dấu gia tốc vận tốc
+                        if (a === 0) status = v === 0 ? "Đứng yên" : "Chuyển động thẳng đều";
+                        else if (a * v > 0) status = "Thẳng nhanh dần đều";
+                        else status = "Thẳng chậm dần đều";
+                        
+                        motionStatus.value = status;
+
+                        if (tSim < 6) {
+                            requestAnimationFrame(step);
+                        } else {
+                            isSimulating.value = false;
+                            motionStatus.value = "Hành trình kết thúc";
+                        }
+                    };
+                    requestAnimationFrame(step);
+                };
+
+                // --- TAB 4: TRẮC NGHIỆM PHẢN BIỆN (Chuẩn cấu phần 4 đáp án) ---
+                const questions = ref([
+                    {
+                        id: 1,
+                        text: 'Trong chuyển động thẳng biến đổi đều, đồ thị biểu diễn mối quan hệ giữa vận tốc tức thời và thời gian ($v - t$) có hình dáng hình học đặc trưng nào sau đây?',
+                        options: [
+                            { text: 'Là một đường cong parabol hướng lên trên.', isCorrect: false, feedback: 'Bẫy đồ thị tọa độ: Đường parabol là hình dáng của đồ thị độ dịch chuyển - thời gian ($d-t$) trong chuyển động thẳng biến đổi đều, không phải đồ thị $v-t$.' },
+                            { text: 'Là một đường thẳng xiên góc xuất phát từ điểm vận tốc ban đầu.', isCorrect: true, feedback: 'Tuyệt vời: Vì gia tốc $a$ là hằng số không đổi, phương trình vận tốc tuân theo hàm bậc nhất $v = v_0 + at$, đồ thị của nó bắt buộc phải là một đường thẳng xiên góc.' },
+                            { text: 'Là một đường thẳng nằm ngang song song trục Ot.', isCorrect: false, feedback: 'Bẫy chuyển động thẳng đều: Đường thẳng nằm ngang biểu thị vận tốc không đổi theo thời gian, đó là đặc trưng của chuyển động thẳng đều.' },
+                            { text: 'Là một đường thẳng đứng song song trục tung Ov.', isCorrect: false, feedback: 'Sai lý thuyết: Thời gian luôn trôi về phía trước, đồ thị không bao giờ có dạng thẳng đứng vuông góc với trục thời gian.' }
+                        ], selected: null
+                    },
+                    {
+                        id: 2,
+                        text: 'Khi quan sát đồ thị vận tốc - thời gian ($v - t$) của một vật chuyển động thẳng biến đổi đều, vị trí giao điểm của đường biểu diễn với trục tung Ov tại thời điểm $t = 0$ cho ta biết giá trị của đại lượng nào?',
+                        options: [
+                            { text: 'Gia tốc cố định của chuyển động.', isCorrect: false, feedback: 'Bẫy: Gia tốc được xác định thông qua độ dốc của đường thẳng, không phải điểm cắt trục tung.' },
+                            { text: 'Vận tốc ban đầu $v_0$ của vật tại mốc thời gian.', isCorrect: true, feedback: 'Chính xác: Tại thời điểm $t = 0$, phương trình $v = v_0 + a \\cdot 0 = v_0$. Giao điểm với trục tung chính là giá trị vận tốc ban đầu của vật.' },
+                            { text: 'Tổng quãng đường vật đi được trong toàn chặng.', isCorrect: false, feedback: 'Bẫy diện tích: Diện tích phần hình phẳng dưới đồ thị mới là quãng đường, không phải tọa độ điểm cắt.' },
+                            { text: 'Thời điểm vật thay đổi chiều chuyển động.', isCorrect: false, feedback: 'Bẫy: Thời điểm vật đổi chiều là vị trí đồ thị cắt trục hoành ($v = 0$).' }
+                        ], selected: null
+                    },
+                    {
+                        id: 3,
+                        text: 'Một chiếc xe máy có đường biểu diễn trên đồ thị $v - t$ là một đường thẳng xiên góc hướng xuống phía dưới về phía trục hoành. Biện luận hình học này chứng tỏ trạng thái động học của xe là gì?',
+                        options: [
+                            { text: 'Xe chuyển động thẳng nhanh dần đều với gia tốc dương.', isCorrect: false, feedback: 'Sai: Đồ thị hướng xuống chứng tỏ vận tốc giảm đều, gia tốc phải mang giá trị âm.' },
+                            { text: 'Xe chuyển động thẳng chậm dần đều với gia tốc âm.', isCorrect: true, feedback: 'Đúng: Đường biểu diễn hướng xuống chứng tỏ vận tốc giảm dần theo thời gian, độ dốc (hệ số góc) âm nghĩa là gia tốc đại số $a < 0$, xe đang chuyển động chậm dần đều.' },
+                            { text: 'Xe lập tức dừng lại và đứng yên hoàn toàn.', isCorrect: false, feedback: 'Bẫy: Vận tốc giảm từ từ chứ không dừng lại đột ngột.' },
+                            { text: 'Xe chuyển động thẳng đều theo chiều âm quy ước.', isCorrect: false, feedback: 'Bẫy: Chuyển động thẳng đều đồ thị phải nằm ngang.' }
+                        ], selected: null
+                    },
+                    {
+                        id: 4,
+                        text: 'Trên cùng một hệ trục phẳng tọa độ $v - t$, đồ thị của vật (I) dốc đứng hơn đồ thị của vật (II). Lập luận hình học nào sau đây là chuẩn xác nhất về tính chất động học của hai vật?',
+                        options: [
+                            { text: 'Vật (I) luôn chuyển động nhanh hơn vật (II) tại mọi thời điểm.', isCorrect: false, feedback: 'Bẫy ngộ nhận: Đường dốc hơn chỉ chứng tỏ vận tốc thay đổi nhanh hơn, không có nghĩa là giá trị vận tốc tại mọi điểm đều lớn hơn vật kia.' },
+                            { text: 'Vật (I) có tốc độ biến thiên vận tốc nhanh hơn (gia tốc lớn hơn) vật (II).', isCorrect: true, feedback: 'Tuyệt vời: Độ dốc của đồ thị $v - t$ chính là đại lượng gia tốc. Đường biểu diễn của vật (I) dốc hơn chứng tỏ vận tốc của nó biến thiên nhanh hơn, tương ứng với gia tốc có độ lớn lớn hơn.' },
+                            { text: 'Vật (I) có quãng đường di chuyển dài hơn vật (II).', isCorrect: false, feedback: 'Bẫy diện tích: Quãng đường phụ thuộc diện tích bao phủ dưới đồ thị, đường dốc hơn không khẳng định được diện tích lớn hơn.' },
+                            { text: 'Hai vật có gia tốc bằng nhau tại mọi điểm mốc.', isCorrect: false, feedback: 'Sai: Gia tốc bằng nhau khi hai đường thẳng song song (có cùng độ dốc hệ số góc).' }
+                        ], selected: null
+                    }
+                ]);
+
+                const selectOption = (qId, optIdx) => {
+                    const q = questions.value.find(q => q.id === qId);
+                    if (q.selected === null) {
+                        q.selected = optIdx;
+                        triggerMathJax();
+                    }
+                };
+
+                const getOptionClass = (q, oIndex) => {
+                    if (q.selected === null) return 'bg-white border-gray-300 hover:bg-blue-50';
+                    if (q.selected === oIndex) return q.options[oIndex].isCorrect ? 'bg-green-600 text-white border-green-700' : 'bg-red-500 text-white border-red-600';
+                    if (q.options[oIndex].isCorrect) return 'bg-green-100 border-green-500 text-green-900 font-bold'; 
+                    return 'bg-gray-100 border-gray-200 opacity-60'; 
+                };
+
+                onMounted(() => { 
+                    triggerMathJax(); 
+                });
+
+                return {
+                    tabs, activeTab, changeTab, toast, sourcePoints, tableSlots, dragStart, drop,
+                    vNodes, isSimulating, currentSimTime, currentV, currentA, motionStatus, carLeftPercent, startSimulation, updateChart,
+                    questions, selectOption, getOptionClass
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
